@@ -1,0 +1,38 @@
+name: Sword Coast recovered runtime verification
+on:
+  push:
+    branches: [main]
+    paths: ['src/**','styles/**','assets/**','index.html','tests/startup.cjs','.github/workflows/startup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1 && npx playwright install chromium
+      - name: Local actual browser
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/sword.log 2>&1 &
+          for n in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ -o /dev/null && break; sleep 1; done
+          node tests/startup.cjs
+      - name: Verify existing production alias
+        env:
+          SWORD_URL: https://sword-coast.vercel.app
+        run: |
+          for n in $(seq 1 36); do
+            if curl -fsS "$SWORD_URL/src/main.js?revision=$GITHUB_SHA" -o /tmp/sword-main.js && cmp -s src/main.js /tmp/sword-main.js; then
+              node tests/startup.cjs
+              exit $?
+            fi
+            sleep 5
+          done
+          echo "Existing Vercel alias does not serve the recovered source"
+          exit 1
